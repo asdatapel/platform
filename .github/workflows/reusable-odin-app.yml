@@ -38,10 +38,10 @@ on:
         type: string
         default: "v1"
       git_default_hash:
-        description: "Optional GIT_DEFAULT_HASH for checkout (e.g. sha256)"
+        description: "Git object hash format for checkout (sha1 or sha256)"
         required: false
         type: string
-        default: ""
+        default: "sha1"
       android_google_services:
         description: "Whether Android requires android/app/google-services.json"
         required: false
