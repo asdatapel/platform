@@ -52,6 +52,11 @@ on:
         required: false
         type: string
         default: ""
+      ios_google_service_info_optional:
+        description: "If true, continue building iOS even when IOS_GOOGLE_SERVICE_INFO_PLIST_B64 is unset"
+        required: false
+        type: boolean
+        default: false
       android_maps_api_key:
         description: "Whether Android reads MAPS_API_KEY env var"
         required: false
@@ -144,7 +149,7 @@ jobs:
         run: env -u GIT_DEFAULT_HASH git clone --depth 1 --branch "${{ inputs.platform_ref }}" "https://github.com/${{ inputs.platform_repo }}.git" "$RUNNER_TEMP/platform"
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -230,6 +235,7 @@ jobs:
         if: steps.mode.outputs.mode == 'debug'
         env:
           MAPS_API_KEY: ${{ secrets.ANDROID_MAPS_API_KEY }}
+          ASDA_PLATFORM_DIR: ${{ runner.temp }}/platform
         run: |
           chmod +x android/gradlew
           ./android/gradlew -p android assembleDebug --no-daemon
@@ -238,6 +244,7 @@ jobs:
         if: steps.mode.outputs.mode == 'release'
         env:
           MAPS_API_KEY: ${{ secrets.ANDROID_MAPS_API_KEY }}
+          ASDA_PLATFORM_DIR: ${{ runner.temp }}/platform
         run: |
           chmod +x android/gradlew
           ./android/gradlew -p android bundleRelease --no-daemon
@@ -301,6 +308,7 @@ jobs:
         env:
           RUN_RELEASE: ${{ inputs.run_release }}
           PLIST_PATH: ${{ inputs.ios_google_service_info_path }}
+          PLIST_OPTIONAL: ${{ inputs.ios_google_service_info_optional }}
           IOS_GOOGLE_SERVICE_INFO_PLIST_B64: ${{ secrets.IOS_GOOGLE_SERVICE_INFO_PLIST_B64 }}
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -313,6 +321,8 @@ jobs:
             if [ -n "$IOS_GOOGLE_SERVICE_INFO_PLIST_B64" ]; then
               mkdir -p "$(dirname "$PLIST_PATH")"
               python3 -c 'import base64, os; open(os.environ["PLIST_PATH"], "wb").write(base64.b64decode(os.environ["IOS_GOOGLE_SERVICE_INFO_PLIST_B64"]))'
+            elif [ "$PLIST_OPTIONAL" = "true" ]; then
+              echo "::notice::IOS_GOOGLE_SERVICE_INFO_PLIST_B64 not set; continuing iOS build without GoogleService-Info.plist."
             else
               echo "::notice::IOS_GOOGLE_SERVICE_INFO_PLIST_B64 not set; skipping iOS build."
               echo "mode=skip" >> "$GITHUB_OUTPUT"
