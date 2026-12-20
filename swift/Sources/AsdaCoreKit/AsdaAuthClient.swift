@@ -108,7 +108,7 @@ public final class AsdaAuthClient {
         email: String,
         code: String,
         displayName: String = "",
-        deviceName: String = Self.defaultDeviceName
+        deviceName: String? = nil
     ) async throws -> AsdaAuthResponse {
         struct Req: Encodable {
             let email: String
@@ -119,7 +119,7 @@ public final class AsdaAuthClient {
         return try await api.request(
             method: "POST",
             path: "\(authPrefix)/email/verify",
-            body: Req(email: email, code: code, display_name: displayName, device_name: deviceName),
+            body: Req(email: email, code: code, display_name: displayName, device_name: deviceName ?? Self.defaultDeviceName),
             authenticated: false,
             triggerUnauthorizedHandler: false
         )
@@ -127,7 +127,7 @@ public final class AsdaAuthClient {
 
     public func signInWithGoogle(
         idToken: String,
-        deviceName: String = Self.defaultDeviceName
+        deviceName: String? = nil
     ) async throws -> AsdaAuthResponse {
         struct Req: Encodable {
             let id_token: String
@@ -136,7 +136,7 @@ public final class AsdaAuthClient {
         return try await api.request(
             method: "POST",
             path: "\(authPrefix)/google",
-            body: Req(id_token: idToken, device_name: deviceName),
+            body: Req(id_token: idToken, device_name: deviceName ?? Self.defaultDeviceName),
             authenticated: false,
             triggerUnauthorizedHandler: false
         )
@@ -145,7 +145,7 @@ public final class AsdaAuthClient {
     public func signInWithApple(
         identityToken: String,
         displayName: String = "",
-        deviceName: String = Self.defaultDeviceName
+        deviceName: String? = nil
     ) async throws -> AsdaAuthResponse {
         struct Req: Encodable {
             let identity_token: String
@@ -155,7 +155,7 @@ public final class AsdaAuthClient {
         return try await api.request(
             method: "POST",
             path: "\(authPrefix)/apple",
-            body: Req(identity_token: identityToken, display_name: displayName, device_name: deviceName),
+            body: Req(identity_token: identityToken, display_name: displayName, device_name: deviceName ?? Self.defaultDeviceName),
             authenticated: false,
             triggerUnauthorizedHandler: false
         )

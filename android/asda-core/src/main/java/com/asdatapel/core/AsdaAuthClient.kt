@@ -39,7 +39,7 @@ data class AsdaPATCreated(
 )
 
 /**
- * Standardized per-app auth client targeting `/api/v1/<app>/auth/*`.
+ * Standardized per-app auth client targeting `/api/v1/<app>/auth` endpoints.
  */
 class AsdaAuthClient(
     private val http: AsdaHttpClient,
