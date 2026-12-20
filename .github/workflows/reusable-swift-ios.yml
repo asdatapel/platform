@@ -163,6 +163,12 @@ jobs:
           echo "IOS_BUILD_NUM=$BUILD_NUM" >> "$GITHUB_ENV"
           echo "IOS_ARCHIVE_PATH=$ARCHIVE_PATH" >> "$GITHUB_ENV"
 
+          echo "==> Pruning stale ephemeral API dev certificates..."
+          python3 "$RUNNER_TEMP/platform/scripts/ios/prune_api_dev_certs.py" \
+            prune-stale \
+            --keep-recent-minutes 10 \
+            --snapshot-out "$RUNNER_TEMP/api_dev_certs_before.json"
+
           xcodebuild \
             -project "${{ inputs.ios_project }}" \
             -scheme "${{ inputs.ios_scheme }}" \
@@ -202,11 +208,18 @@ jobs:
         if: always()
         env:
           PLIST_PATH: ${{ inputs.ios_google_service_info_path }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
+          if [ -f "$RUNNER_TEMP/api_dev_certs_before.json" ] && [ -f "$RUNNER_TEMP/platform/scripts/ios/prune_api_dev_certs.py" ]; then
+            python3 "$RUNNER_TEMP/platform/scripts/ios/prune_api_dev_certs.py" \
+              cleanup-new \
+              --snapshot-in "$RUNNER_TEMP/api_dev_certs_before.json" || true
+          fi
           if [ -n "${BUILD_KEYCHAIN_PATH:-}" ]; then
             security delete-keychain "$BUILD_KEYCHAIN_PATH" 2>/dev/null || true
           fi
-          rm -f "${ASC_KEY_PATH:-}" "$RUNNER_TEMP/dist_cert.p12" "$RUNNER_TEMP/ExportOptions.plist"
+          rm -f "${ASC_KEY_PATH:-}" "$RUNNER_TEMP/dist_cert.p12" "$RUNNER_TEMP/ExportOptions.plist" "$RUNNER_TEMP/api_dev_certs_before.json"
           if [ -n "$PLIST_PATH" ]; then
             rm -f "$PLIST_PATH"
           fi
