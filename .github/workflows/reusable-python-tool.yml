@@ -1,0 +1,35 @@
+name: Reusable Python Tool CI
+
+on:
+  workflow_call:
+    inputs:
+      python_version:
+        required: false
+        type: string
+        default: "3.12"
+
+jobs:
+  check:
+    name: Python Syntax & Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Compile-check Python files
+        run: |
+          mapfile -t py_files < <(find . -name '*.py' -not -path './.git/*' -not -path './.venv/*')
+          if [ "${#py_files[@]}" -gt 0 ]; then
+            python3 -m py_compile "${py_files[@]}"
+          fi
+
+      - name: Run unit tests (if present)
+        run: |
+          if find . -name 'test_*.py' -not -path './.git/*' | grep -q .; then
+            python3 -m unittest discover -v
+          else
+            echo "No test_*.py files found yet."
+          fi

@@ -1,0 +1,211 @@
+name: Reusable Swift iOS App CI/Release
+
+on:
+  workflow_call:
+    inputs:
+      app_name:
+        required: true
+        type: string
+      ios_project:
+        required: true
+        type: string
+      ios_scheme:
+        required: true
+        type: string
+      apple_team_id:
+        required: true
+        type: string
+      swift_package_path:
+        description: "Optional local SwiftPM package path to run `swift test` on"
+        required: false
+        type: string
+        default: ""
+      ios_google_service_info_path:
+        description: "Optional path to write decoded GoogleService-Info.plist"
+        required: false
+        type: string
+        default: ""
+      platform_repo:
+        required: false
+        type: string
+        default: "asdatapel/platform"
+      platform_ref:
+        required: false
+        type: string
+        default: "v1"
+      run_release:
+        required: false
+        type: boolean
+        default: false
+      skip_upload:
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      IOS_GOOGLE_SERVICE_INFO_PLIST_B64:
+        required: false
+      APP_STORE_CONNECT_API_KEY_ID:
+        required: false
+      APP_STORE_CONNECT_ISSUER_ID:
+        required: false
+      APP_STORE_CONNECT_API_KEY_B64:
+        required: false
+      APPLE_DIST_CERT_P12_B64:
+        required: false
+      APPLE_DIST_CERT_PASSWORD:
+        required: false
+
+jobs:
+  swift-test:
+    name: Swift Package Tests
+    if: inputs.swift_package_path != ''
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run Swift package tests
+        run: swift test --package-path "${{ inputs.swift_package_path }}"
+
+  ios:
+    name: iOS Build & Release
+    needs: swift-test
+    if: always() && (needs.swift-test.result == 'success' || needs.swift-test.result == 'skipped')
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch platform scripts
+        run: git clone --depth 1 --branch "${{ inputs.platform_ref }}" "https://github.com/${{ inputs.platform_repo }}.git" "$RUNNER_TEMP/platform"
+
+      - name: Determine build mode & decode signing/Firebase configs
+        id: mode
+        env:
+          RUN_RELEASE: ${{ inputs.run_release }}
+          PLIST_PATH: ${{ inputs.ios_google_service_info_path }}
+          IOS_GOOGLE_SERVICE_INFO_PLIST_B64: ${{ secrets.IOS_GOOGLE_SERVICE_INFO_PLIST_B64 }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_B64: ${{ secrets.APP_STORE_CONNECT_API_KEY_B64 }}
+          APPLE_DIST_CERT_P12_B64: ${{ secrets.APPLE_DIST_CERT_P12_B64 }}
+          APPLE_DIST_CERT_PASSWORD: ${{ secrets.APPLE_DIST_CERT_PASSWORD }}
+        run: |
+          umask 077
+          if [ -n "$PLIST_PATH" ] && [ -n "$IOS_GOOGLE_SERVICE_INFO_PLIST_B64" ]; then
+            mkdir -p "$(dirname "$PLIST_PATH")"
+            python3 -c 'import base64, os; open(os.environ["PLIST_PATH"], "wb").write(base64.b64decode(os.environ["IOS_GOOGLE_SERVICE_INFO_PLIST_B64"]))'
+          fi
+
+          if [ "$RUN_RELEASE" = "true" ] && [ -n "$APP_STORE_CONNECT_API_KEY_ID" ] && [ -n "$APP_STORE_CONNECT_ISSUER_ID" ] && [ -n "$APP_STORE_CONNECT_API_KEY_B64" ]; then
+            if [ -n "$PLIST_PATH" ] && [ -z "$IOS_GOOGLE_SERVICE_INFO_PLIST_B64" ]; then
+              echo "::notice::IOS_GOOGLE_SERVICE_INFO_PLIST_B64 not set; running unsigned iOS Simulator build check."
+              echo "mode=sim" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            KEY_PATH="$RUNNER_TEMP/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+            export ASC_KEY_PATH="$KEY_PATH"
+            python3 -c 'import base64, os; open(os.environ["ASC_KEY_PATH"], "wb").write(base64.b64decode(os.environ["APP_STORE_CONNECT_API_KEY_B64"]))'
+            chmod 600 "$KEY_PATH"
+            echo "ASC_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+
+            if [ -n "$APPLE_DIST_CERT_P12_B64" ]; then
+              if [ -z "$APPLE_DIST_CERT_PASSWORD" ]; then
+                echo "::error::APPLE_DIST_CERT_PASSWORD is required when APPLE_DIST_CERT_P12_B64 is set."
+                exit 1
+              fi
+              P12_PATH="$RUNNER_TEMP/dist_cert.p12"
+              python3 -c 'import base64, os; open(os.path.join(os.environ["RUNNER_TEMP"], "dist_cert.p12"), "wb").write(base64.b64decode(os.environ["APPLE_DIST_CERT_P12_B64"]))'
+              KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
+              KEYCHAIN_PASS="$(openssl rand -hex 24)"
+              security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+              security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+              security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+              security import "$P12_PATH" -P "$APPLE_DIST_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+              security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+              security default-keychain -d user -s "$KEYCHAIN_PATH"
+              security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+              rm -f "$P12_PATH"
+              echo "BUILD_KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+            else
+              echo "::warning::APPLE_DIST_CERT_P12_B64 not set; using Xcode automatic cloud signing."
+            fi
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+          else
+            if [ "$RUN_RELEASE" = "true" ]; then
+              echo "::notice::App Store Connect secrets not configured yet; running unsigned iOS Simulator build check."
+            fi
+            echo "mode=sim" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build iOS Simulator check
+        if: steps.mode.outputs.mode == 'sim'
+        run: |
+          xcodebuild \
+            -project "${{ inputs.ios_project }}" \
+            -scheme "${{ inputs.ios_scheme }}" \
+            -configuration Debug \
+            -destination "generic/platform=iOS Simulator" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Archive Release iOS app
+        if: steps.mode.outputs.mode == 'release'
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          MARKETING_VER="1.0.0"
+          if [ -f VERSION ]; then
+            MARKETING_VER="$(tr -d '[:space:]' < VERSION)"
+          fi
+          BUILD_NUM="$(date -u +%Y%m%d%H%M)"
+          ARCHIVE_PATH="$RUNNER_TEMP/${{ inputs.ios_scheme }}.xcarchive"
+          echo "IOS_BUILD_NUM=$BUILD_NUM" >> "$GITHUB_ENV"
+          echo "IOS_ARCHIVE_PATH=$ARCHIVE_PATH" >> "$GITHUB_ENV"
+
+          xcodebuild \
+            -project "${{ inputs.ios_project }}" \
+            -scheme "${{ inputs.ios_scheme }}" \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$ARCHIVE_PATH" \
+            MARKETING_VERSION="$MARKETING_VER" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUM" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$APP_STORE_CONNECT_API_KEY_ID" \
+            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID" \
+            archive
+
+      - name: Upload archive to TestFlight
+        if: steps.mode.outputs.mode == 'release' && inputs.skip_upload != true
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          EXPORT_PLIST="$RUNNER_TEMP/ExportOptions.plist"
+          sed "s|@TEAM_ID@|${{ inputs.apple_team_id }}|g" \
+            "$RUNNER_TEMP/platform/scripts/ios/ExportOptions.plist.tmpl" > "$EXPORT_PLIST"
+          EXPORT_PATH="$RUNNER_TEMP/export"
+          mkdir -p "$EXPORT_PATH"
+          xcodebuild \
+            -exportArchive \
+            -archivePath "$IOS_ARCHIVE_PATH" \
+            -exportOptionsPlist "$EXPORT_PLIST" \
+            -exportPath "$EXPORT_PATH" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$APP_STORE_CONNECT_API_KEY_ID" \
+            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
+
+      - name: Clean up signing secrets & keychain
+        if: always()
+        env:
+          PLIST_PATH: ${{ inputs.ios_google_service_info_path }}
+        run: |
+          if [ -n "${BUILD_KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "$BUILD_KEYCHAIN_PATH" 2>/dev/null || true
+          fi
+          rm -f "${ASC_KEY_PATH:-}" "$RUNNER_TEMP/dist_cert.p12" "$RUNNER_TEMP/ExportOptions.plist"
+          if [ -n "$PLIST_PATH" ]; then
+            rm -f "$PLIST_PATH"
+          fi

@@ -1,0 +1,110 @@
+name: Reusable Odin Server CI & Tailscale Deploy
+
+on:
+  workflow_call:
+    inputs:
+      tailscale_host:
+        required: false
+        type: string
+        default: "server"
+      run_deploy:
+        required: false
+        type: boolean
+        default: false
+      platform_repo:
+        required: false
+        type: string
+        default: "asdatapel/platform"
+      platform_ref:
+        required: false
+        type: string
+        default: "v1"
+    secrets:
+      TS_OAUTH_CLIENT_ID:
+        required: false
+      TS_OAUTH_SECRET:
+        required: false
+
+jobs:
+  build:
+    name: Build & Test (linux-arm64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Fetch platform scripts
+        run: git clone --depth 1 --branch "${{ inputs.platform_ref }}" "https://github.com/${{ inputs.platform_repo }}.git" "$RUNNER_TEMP/platform"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsqlite3-dev libcurl4-openssl-dev clang
+
+      - name: Install pinned Odin (arm64)
+        run: bash "$RUNNER_TEMP/platform/scripts/install_odin.sh"
+
+      - name: Lint deploy shell scripts
+        run: |
+          bash -n build.sh
+          bash -n deploy/oci/install.sh
+          bash -n deploy/oci/cloud-init.sh
+
+      - name: Test
+        run: ./build.sh test
+
+      - name: Build release
+        run: ./build.sh release
+
+      - name: Package
+        run: |
+          mkdir -p dist/deploy/itinerant-smtp
+          cp build/server dist/
+          cp -r web dist/web
+          cp deploy/Caddyfile deploy/oci/install.sh deploy/oci/server.service deploy/oci/litestream.service deploy/oci/litestream.yml dist/deploy/
+          cp deploy/oci/server-blobs-backup.service deploy/oci/server-blobs-backup.timer dist/deploy/
+          cp deploy/oci/agy-bridge.py deploy/oci/agy-bridge.service dist/deploy/
+          cp deploy/oci/itinerant-smtp/smtp_receiver.py deploy/oci/itinerant-smtp/itinerant-smtp.service dist/deploy/itinerant-smtp/
+          tar -czf release.tar.gz -C dist .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release.tar.gz
+          retention-days: 14
+
+  deploy:
+    name: Deploy to OCI via Tailscale
+    needs: build
+    if: inputs.run_deploy == true
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Copy release to OCI VM
+        run: |
+          tailscale status
+          scp -o StrictHostKeyChecking=no -o BatchMode=yes release.tar.gz "deploy@${{ inputs.tailscale_host }}:/tmp/release-${GITHUB_SHA}.tar.gz"
+
+      - name: Install release
+        run: |
+          ssh -o StrictHostKeyChecking=no -o BatchMode=yes "deploy@${{ inputs.tailscale_host }}" \
+            "sudo /usr/local/sbin/server-install /tmp/release-${GITHUB_SHA}.tar.gz ${GITHUB_SHA::12}"
+
+      - name: Verify health
+        run: |
+          ssh -o StrictHostKeyChecking=no -o BatchMode=yes "deploy@${{ inputs.tailscale_host }}" \
+            "curl -fsS http://127.0.0.1:8080/healthz"

@@ -1,0 +1,40 @@
+name: Reusable Odin CLI CI
+
+on:
+  workflow_call:
+    inputs:
+      test_cmd:
+        required: false
+        type: string
+        default: "make test"
+      build_cmd:
+        required: false
+        type: string
+        default: "make build"
+      platform_repo:
+        required: false
+        type: string
+        default: "asdatapel/platform"
+      platform_ref:
+        required: false
+        type: string
+        default: "v1"
+
+jobs:
+  test-and-build:
+    name: Odin Test & Build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch platform scripts
+        run: git clone --depth 1 --branch "${{ inputs.platform_ref }}" "https://github.com/${{ inputs.platform_repo }}.git" "$RUNNER_TEMP/platform"
+
+      - name: Install pinned Odin
+        run: bash "$RUNNER_TEMP/platform/scripts/install_odin.sh"
+
+      - name: Run tests
+        run: ${{ inputs.test_cmd }}
+
+      - name: Build binary
+        run: ${{ inputs.build_cmd }}
