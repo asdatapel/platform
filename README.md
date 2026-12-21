@@ -19,3 +19,13 @@ MIT-licensed with zero hardcoded domains, bundle IDs, team IDs, or secrets so an
 - `scripts/upload_play_store.py` — Zero-dependency Google Play Android Publisher v3 uploader
 - `scripts/sync_github_secrets.sh` — Local `gh secret set` helper for syncing canonical Apple/Play secrets across repos
 - `scripts/ios/ExportOptions.plist.tmpl` — Parameterized App Store Connect export plist template
+- `scripts/ios/prune_api_dev_certs.py` — Prunes stale App Store Connect API-created Development certificates before/after CI archives to prevent hitting Apple's certificate cap
+
+## Shared Mobile Client Kits
+
+- **iOS (`swift/` — `AsdaCoreKit` SwiftPM package):** `KeychainStore`, `AsdaAPIClient`, `AsdaAuthClient` (Email OTP, Google, Sign in with Apple, PATs, account deletion), `AsdaPushClient`, and `OdinFFI`.
+- **Android (`android/asda-core/` — `com.asdatapel.core` Gradle library):** `SecureTokenStore`, `AsdaHttpClient`, `AsdaAuthClient`, `AsdaPushClient`, and `OdinJniBridge`.
+
+## Security & MCP Architecture
+
+See `asdatapel/server/docs/mcp_and_security.md` for the standardized per-app DB isolation model, OAuth 2.1 + PKCE / PAT Internet MCP architecture, and scoped `op_*` operator token setup.
