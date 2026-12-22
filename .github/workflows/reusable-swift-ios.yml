@@ -59,7 +59,7 @@ jobs:
   swift-test:
     name: Swift Package Tests
     if: inputs.swift_package_path != ''
-    runs-on: macos-26
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
 
@@ -70,7 +70,7 @@ jobs:
     name: iOS Build & Release
     needs: swift-test
     if: always() && (needs.swift-test.result == 'success' || needs.swift-test.result == 'skipped')
-    runs-on: macos-26
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
 
@@ -163,6 +163,8 @@ jobs:
           echo "IOS_BUILD_NUM=$BUILD_NUM" >> "$GITHUB_ENV"
           echo "IOS_ARCHIVE_PATH=$ARCHIVE_PATH" >> "$GITHUB_ENV"
 
+          echo "==> Xcode / SDK version:"
+          xcodebuild -version
           echo "==> Pruning stale ephemeral API dev certificates..."
           python3 "$RUNNER_TEMP/platform/scripts/ios/prune_api_dev_certs.py" \
             prune-stale \
