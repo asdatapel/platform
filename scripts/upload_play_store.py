@@ -74,6 +74,7 @@ def api_req(
     method: str = "GET",
     body: bytes | None = None,
     content_type: str = "application/json",
+    raise_on_error: bool = False,
 ) -> dict:
     headers = {"Authorization": f"Bearer {token}"}
     if body is not None:
@@ -85,6 +86,8 @@ def api_req(
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
         err_body = e.read().decode("utf-8", errors="replace")
+        if raise_on_error:
+            raise RuntimeError(f"HTTP {e.code} from {method} {url}:\n{err_body}") from e
         print(f"HTTP {e.code} from {method} {url}:\n{err_body}", file=sys.stderr)
         sys.exit(1)
 
@@ -133,25 +136,54 @@ def main() -> None:
     version_code = bundle["versionCode"]
     print(f"==> Uploaded bundle versionCode={version_code}")
 
-    print(f"==> Assigning versionCode {version_code} to track '{track}'...")
-    track_payload = {
-        "track": track,
-        "releases": [{
-            "status": "completed",
-            "versionCodes": [str(version_code)],
-            "releaseNotes": [{"language": "en-US", "text": notes[:500]}],
-        }],
-    }
-    api_req(
-        f"{base}/edits/{edit_id}/tracks/{track}",
-        token,
-        method="PUT",
-        body=json.dumps(track_payload).encode("utf-8"),
-    )
+    def set_track_and_commit(status: str, raise_on_error: bool = False) -> None:
+        print(f"==> Assigning versionCode {version_code} to track '{track}' (status={status})...")
+        track_payload = {
+            "track": track,
+            "releases": [{
+                "status": status,
+                "versionCodes": [str(version_code)],
+                "releaseNotes": [{"language": "en-US", "text": notes[:500]}],
+            }],
+        }
+        api_req(
+            f"{base}/edits/{edit_id}/tracks/{track}",
+            token,
+            method="PUT",
+            body=json.dumps(track_payload).encode("utf-8"),
+            raise_on_error=raise_on_error,
+        )
+        print("==> Committing edit...")
+        api_req(
+            f"{base}/edits/{edit_id}:commit",
+            token,
+            method="POST",
+            body=b"",
+            raise_on_error=raise_on_error,
+        )
 
-    print("==> Committing edit...")
-    api_req(f"{base}/edits/{edit_id}:commit", token, method="POST", body=b"")
-    print(f"==> Successfully published {package_name} (versionCode {version_code}) to Google Play '{track}' track!")
+    final_status = "completed"
+    try:
+        set_track_and_commit("completed", raise_on_error=True)
+    except RuntimeError as err:
+        if "Only releases with status draft may be created on draft app" in str(err):
+            print(
+                f"==> App is still in draft state on Google Play; falling back to 'draft' release on track '{track}'.",
+                file=sys.stderr,
+            )
+            final_status = "draft"
+            set_track_and_commit("draft", raise_on_error=False)
+        else:
+            print(str(err), file=sys.stderr)
+            sys.exit(1)
+
+    if final_status == "draft":
+        print(
+            f"==> Uploaded {package_name} (versionCode {version_code}) as a DRAFT release on Google Play '{track}' track! "
+            "Open Google Play Console to finish setup and roll out the first release."
+        )
+    else:
+        print(f"==> Successfully published {package_name} (versionCode {version_code}) to Google Play '{track}' track!")
 
 
 if __name__ == "__main__":
