@@ -56,23 +56,15 @@ on:
         required: false
 
 jobs:
-  swift-test:
-    name: Swift Package Tests
-    if: inputs.swift_package_path != ''
+  ios:
+    name: iOS Test, Build & Release
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
 
       - name: Run Swift package tests
+        if: inputs.swift_package_path != ''
         run: swift test --package-path "${{ inputs.swift_package_path }}"
-
-  ios:
-    name: iOS Build & Release
-    needs: swift-test
-    if: always() && (needs.swift-test.result == 'success' || needs.swift-test.result == 'skipped')
-    runs-on: xcode-27
-    steps:
-      - uses: actions/checkout@v7
 
       - name: Fetch platform scripts
         run: git clone --depth 1 --branch "${{ inputs.platform_ref }}" "https://github.com/${{ inputs.platform_repo }}.git" "$RUNNER_TEMP/platform"

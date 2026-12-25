@@ -68,7 +68,7 @@ on:
         type: boolean
         default: false
       platforms:
-        description: "Platforms to build/release (both, android, ios)"
+        description: "Platforms to build/release (both, android, ios, none)"
         required: false
         type: string
         default: "both"
